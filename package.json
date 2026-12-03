@@ -1,0 +1,13 @@
+{
+  "name": "cross-border-chat-translator",
+  "version": "0.8.9",
+  "description": "跨境聊天翻译助手 (Cross-Border Chat Translator) — 多平台多账号桌面工作台 + WhatsApp 原生双向实时翻译 + 本地加密客户 CRM",
+  "main": "desktop/multi-main.cjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.5.0"
+  },
+  "license": "MIT"
+}

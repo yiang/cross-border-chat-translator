@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Build & release archives
+dist/
+release/
+*.zip
+*.exe
+*.msi
+
+# Local backup & runtime data
+_更新备份_*/
+User Data/
+Partitions/
+*.sqlite
+*.sqlite3
+*.log
+*.tmp
+
+# Environment & secrets (NEVER commit!)
+.env
+.env.*
+*.key
+*.pem
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

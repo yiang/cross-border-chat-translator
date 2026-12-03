@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>跨境聊天翻译</title>
+  <link rel="stylesheet" href="shell.css">
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand"><img class="brand-mark" src="brand-dog.png" width="35" height="35" alt=""><h1>跨境聊天翻译</h1></div>
+    <nav id="account-tabs" aria-label="账号标签" role="tablist"></nav>
+    <button id="add-account" class="icon-button add" type="button" aria-label="添加账号" title="添加账号">＋</button>
+    <button id="manage-accounts" class="secondary manage-button" type="button">账号管理</button>
+  </header>
+  <div id="noticebar" role="status">
+    <span id="platform-dot" aria-hidden="true"></span>
+    <strong id="current-account"></strong>
+    <span id="notice-text"></span>
+    <span id="notification-summary">提醒开</span>
+    <span id="session-summary">会话保护</span>
+    <span id="app-version"></span>
+  </div>
+
+  <main id="workspace">
+    <section class="placeholder" aria-labelledby="empty-title">
+      <span class="placeholder-icon" aria-hidden="true">译</span>
+      <h2 id="empty-title">打开一个账号</h2>
+      <p id="empty-description">在账号管理中重新打开账号，或添加新账号。</p>
+      <div id="empty-actions" class="button-row">
+        <button id="empty-manage" type="button" class="primary">账号管理</button>
+        <button id="empty-add" type="button" class="secondary">添加账号</button>
+      </div>
+    </section>
+  </main>
+
+  <aside id="right-rail" aria-label="右侧工具栏">
+    <button id="settings-button" class="rail-button translation-entry" data-drawer="translation" type="button" aria-controls="right-drawer" aria-expanded="false"><span class="rail-icon" aria-hidden="true">译</span><span>翻译设置</span></button>
+    <button id="notes-button" class="rail-button notes-entry" data-drawer="notes" type="button" aria-controls="right-drawer" aria-expanded="false"><span class="rail-icon" aria-hidden="true">▤</span><span>客户备注</span></button>
+    <button id="preview" class="rail-button" type="button"><span class="rail-icon" aria-hidden="true">文</span><span>译文预览</span></button>
+    <button id="quick-replies-button" class="rail-button" data-drawer="replies" type="button" aria-controls="right-drawer" aria-expanded="false"><span class="rail-icon" aria-hidden="true">↪</span><span>快捷回复</span></button>
+    <button id="notifications-button" class="rail-button" data-drawer="notifications" type="button" aria-controls="right-drawer" aria-expanded="false"><span class="rail-icon" aria-hidden="true">♫</span><span>消息提醒</span></button>
+    <button id="model-button" class="rail-button" data-drawer="model" type="button" aria-controls="right-drawer" aria-expanded="false"><span class="rail-icon" aria-hidden="true">◇</span><span>模型连接</span></button>
+    <button id="protection-button" class="rail-button" data-drawer="protection" type="button" aria-controls="right-drawer" aria-expanded="false"><span class="rail-icon" aria-hidden="true">✓</span><span>会话保护</span></button>
+    <button id="reload" class="rail-button" type="button"><span class="rail-icon" aria-hidden="true">↻</span><span>刷新页面</span></button>
+  </aside>
+
+  <aside id="right-drawer" aria-labelledby="drawer-title" hidden>
+    <header class="drawer-header">
+      <div><h2 id="drawer-title">翻译设置</h2><p id="drawer-subtitle"></p></div>
+      <button id="close-drawer" class="icon-button" type="button" aria-label="收起面板">×</button>
+    </header>
+    <div class="drawer-content">
+      <section id="translation-panel" data-panel="translation" hidden>
+        <form id="translation-form">
+          <div class="policy-scope" role="group" aria-label="翻译设置范围">
+            <button id="policy-scope-contact" type="button" aria-pressed="true">当前联系人</button>
+            <button id="policy-scope-account" type="button" aria-pressed="false">账号默认</button>
+          </div>
+          <div id="policy-contact-mode" class="policy-mode" role="group" aria-label="当前联系人的翻译规则" hidden>
+            <button id="policy-reset-contact" type="button" aria-pressed="true">跟随账号默认</button>
+            <button id="policy-independent" type="button" aria-pressed="false">独立翻译</button>
+          </div>
+          <p class="hint" id="scope-hint">请先打开一位 WhatsApp 联系人。</p>
+          <p id="translation-status" class="status-line" role="status"></p>
+          <section class="feature-card receive-card" aria-labelledby="receive-title">
+            <header class="feature-header">
+              <span class="direction-icon" aria-hidden="true">↙</span>
+              <div><h3 id="receive-title">接收翻译</h3><p id="receive-description">按所选语言显示消息译文</p></div>
+              <label class="feature-switch"><input id="policy-autoReceive" class="switch" type="checkbox" role="switch" aria-labelledby="receive-title" aria-describedby="receive-status" disabled><span id="receive-status">—</span></label>
+            </header>
+            <div class="language-flow">
+              <label>对方的语言<select id="policy-receiveSource"></select></label>
+              <span aria-hidden="true">→</span>
+              <label>我阅读的语言<select id="policy-receiveLang"></select></label>
+            </div>
+          </section>
+          <section class="feature-card send-card" aria-labelledby="send-title">
+            <header class="feature-header">
+              <span class="direction-icon" aria-hidden="true">↗</span>
+              <div><h3 id="send-title">发送翻译</h3><p id="send-description">按所选语言翻译后发送</p></div>
+              <label class="feature-switch"><input id="policy-sendEnabled" class="switch" type="checkbox" role="switch" aria-labelledby="send-title" aria-describedby="send-status" disabled><span id="send-status">—</span></label>
+            </header>
+            <div class="language-flow">
+              <label>我输入的语言<select id="policy-sendSource"></select></label>
+              <span aria-hidden="true">→</span>
+              <label>发给对方的语言<select id="policy-sendLang"></select></label>
+            </div>
+            <label class="switch-row"><span>发送前预览<small>先确认译文，再发送</small></span><input id="policy-sendPreview" class="switch" type="checkbox" role="switch"></label>
+          </section>
+          <div id="policy-contact-actions" class="policy-contact-actions" hidden>
+            <button id="policy-originals" class="secondary" type="button" aria-pressed="false">仅此联系人收发原文</button>
+            <button id="policy-confirm-contact" class="primary" type="button" hidden>绑定并启用</button>
+          </div>
+          <details id="policy-draft-recovery" class="advanced draft-recovery" hidden>
+            <summary>恢复待绑定草稿</summary>
+            <p class="hint">先选取原草稿，再核实当前会话并保存。</p>
+            <div id="policy-draft-list" class="item-list"></div>
+          </details>
+          <div id="customer-shortcut" class="customer-shortcut" hidden>
+            <div><strong>客户备注</strong><p id="customer-shortcut-text"></p></div>
+            <button class="secondary" type="button" data-drawer="notes">查看</button>
+          </div>
+          <details class="advanced">
+            <summary>更多翻译设置</summary>
+            <label class="field">翻译线路<select id="policy-routeId"></select></label>
+            <label class="check"><input id="policy-autoGroups" type="checkbox">群组自动翻译</label>
+            <label class="check"><input id="policy-blockChinese" type="checkbox">发送外语时防止误发中文</label>
+            <label class="check"><input id="policy-cleanMode" type="checkbox">纯净模式</label>
+            <label class="field">AI 翻译提示词<textarea id="policy-prompt" rows="3" maxlength="1000" placeholder="例如：自然、礼貌，保留商品编号。"></textarea></label>
+          </details>
+          <div class="panel-actions"><button id="save-translation" class="primary" type="submit" disabled>保存其他设置</button></div>
+        </form>
+      </section>
+
+      <section id="notes-panel" data-panel="notes" hidden>
+        <p id="notes-no-chat" class="panel-empty">请先打开一位联系人，再查看和保存备注。</p>
+        <div id="notes-workspace" hidden>
+          <div class="customer-profile"><span class="customer-avatar" aria-hidden="true">记</span><div><strong id="customer-name"></strong><p id="customer-account"></p></div><span id="customer-day-label" class="customer-day-label" hidden></span></div>
+          <div class="segmented" role="tablist" aria-label="客户记录">
+            <button id="customer-info-tab" type="button" role="tab" aria-selected="true" aria-controls="customer-info">客户信息</button>
+            <button id="customer-memo-tab" type="button" role="tab" aria-selected="false" aria-controls="customer-memo">备忘录</button>
+          </div>
+          <p id="customer-storage-hint" class="local-data-hint">保存在此软件中，可在同一联系人下查看。</p>
+          <section id="customer-info" role="tabpanel" aria-labelledby="customer-info-tab">
+            <form id="customer-form">
+              <label class="field">客户称呼<input id="customer-display-name" maxlength="60" autocomplete="off" placeholder="例如：印尼客户 A"></label>
+              <label class="field">客户备注<textarea id="customer-note" rows="3" maxlength="1200" placeholder="记录客户身份、需求或跟进事项"></textarea></label>
+              <label class="field">联系电话<input id="customer-phone" type="tel" maxlength="50" autocomplete="off" placeholder="选填"></label>
+              <label class="field">客户标签<input id="customer-tags" maxlength="200" autocomplete="off" placeholder="例如：印尼，订单咨询，待跟进"></label>
+              <div id="customer-tag-list" class="tag-list"></div>
+              <div class="two-columns">
+                <label class="field">生日<input id="customer-birthday" type="date"></label>
+                <label class="field">性别<select id="customer-gender"><option value="">未填写</option><option value="female">女性</option><option value="male">男性</option><option value="other">其他</option></select></label>
+              </div>
+              <fieldset class="customer-dates">
+                <legend>聊天日期</legend>
+                <dl class="customer-date-row"><dt>本机建档</dt><dd id="customer-added-date">尚未记录</dd></dl>
+                <label class="field">开始聊天日期<input id="customer-start-date" type="date" aria-describedby="customer-date-source"></label>
+                <p id="customer-date-source" class="hint"></p>
+                <button id="confirm-visible-start" class="secondary" type="button" hidden>采用最早可见日期</button>
+              </fieldset>
+              <button id="save-customer" class="primary full-width" type="submit">保存客户信息</button>
+            </form>
+            <p id="customer-status" class="status-line" role="status"></p>
+            <details id="customer-previous-details" class="advanced" hidden>
+              <summary>查看旧档案资料</summary>
+              <div id="customer-previous-list" class="item-list"></div>
+            </details>
+          </section>
+          <section id="customer-memo" role="tabpanel" aria-labelledby="customer-memo-tab" hidden>
+            <form id="memo-form">
+              <label class="field">新增备忘<textarea id="memo-text" rows="4" maxlength="2000" required placeholder="例如：下次沟通时核对收货地址"></textarea></label>
+              <button id="save-memo" class="primary full-width" type="submit">添加备忘记录</button>
+            </form>
+            <p id="memo-status" class="status-line" role="status"></p>
+            <div class="memo-heading"><h3>历史备忘</h3><span id="memo-count"></span></div>
+            <div id="memo-list"></div>
+          </section>
+        </div>
+      </section>
+
+      <section id="replies-panel" data-panel="replies" hidden>
+        <p class="hint">选择已保存的话术，填入当前 WhatsApp 聊天输入框。</p>
+        <div id="reply-list" class="item-list"></div>
+        <form id="reply-form" class="editor-form">
+          <h3 id="reply-editor-title">添加快捷回复</h3>
+          <label class="field">名称<input id="reply-title" maxlength="60" required placeholder="例如：确认订单"></label>
+          <label class="field">中文话术<textarea id="reply-text" rows="5" maxlength="4000" required placeholder="请发送您的订单编号，我来帮您核对。"></textarea></label>
+          <div class="button-row"><button id="save-reply" class="primary" type="submit">保存话术</button><button id="cancel-reply" class="secondary" type="button" hidden>取消编辑</button></div>
+          <p id="reply-status" class="status-line" role="status"></p>
+        </form>
+      </section>
+
+      <section id="notification-panel" data-panel="notifications" hidden>
+        <section class="notification-card">
+          <label class="switch-row"><span>开启应用提示音</span><input id="notification-enabled" class="switch" type="checkbox" role="switch"></label>
+          <div class="notification-platforms">
+            <div><label class="check"><input id="notify-whatsapp" type="checkbox">WhatsApp</label><button class="secondary sound-test" type="button" data-platform="whatsapp">试听</button></div>
+            <div><label class="check"><input id="notify-tiktok" type="checkbox">TikTok</label><button class="secondary sound-test" type="button" data-platform="tiktok">试听</button></div>
+            <div><label class="check"><input id="notify-facebook" type="checkbox">Facebook</label><button class="secondary sound-test" type="button" data-platform="facebook">试听</button></div>
+          </div>
+          <label class="volume-label">音量 <input id="notification-volume" type="range" min="0" max="100" step="5"><output id="volume-value">65%</output></label>
+        </section>
+        <p id="notification-status" class="status-line" role="status"></p>
+      </section>
+
+      <section id="settings-panel" data-panel="model" hidden>
+        <div class="route-choice">
+          <label class="field">已保存的连接<select id="model-route"></select></label>
+          <button id="add-model-route" class="secondary" type="button">新建</button>
+        </div>
+        <form id="settings-form">
+          <label class="field">连接名称<input id="model-route-name" maxlength="60" required placeholder="例如：默认翻译"></label>
+          <label class="field">API 地址<input id="endpoint" type="url" required placeholder="https://你的服务域名/v1" spellcheck="false"></label>
+          <label class="field">模型名称<input id="model" required maxlength="160" spellcheck="false" autocomplete="off"></label>
+          <label class="field">API Key<input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="留空保留原有 Key"></label>
+          <p class="hint">Key 在本机加密保存。更换 API 地址时请输入对应的 Key。</p>
+          <div class="button-row">
+            <button id="save" class="primary" type="submit">保存连接</button>
+            <button id="test" class="secondary" type="button">测试连接</button>
+            <button id="delete-model-route" class="danger-quiet" type="button" hidden>移除连接</button>
+          </div>
+        </form>
+        <p id="settings-status" class="status-line" role="status"></p>
+        <section class="protection-card" aria-labelledby="send-timing-title">
+          <strong id="send-timing-title">最近一次发送耗时</strong>
+          <p id="send-timing-result">发送一条消息后显示。</p>
+          <p class="hint">软件计时从处理发送请求到 WhatsApp 本机提交，不含手动确认等待。送达状态请看聊天里的勾号。</p>
+        </section>
+        <section class="protection-card" aria-labelledby="translation-diagnostics-title">
+          <strong id="translation-diagnostics-title">翻译诊断</strong>
+          <p id="translation-diagnostics"></p>
+          <p class="hint">统计从本次打开软件起累计。API 请求含发送、接收、历史翻译和模型测试。</p>
+        </section>
+        <section class="protection-card" aria-labelledby="model-comparison-title">
+          <strong id="model-comparison-title">对比模型速度</strong>
+          <p id="compare-model-hint" class="hint">选两个已保存的连接，用相同的中印尼文例句测试。每次共四个 API 请求。</p>
+          <div id="compare-model-controls" hidden>
+            <label class="field">连接一<select id="compare-route-a"></select></label>
+            <label class="field">连接二<select id="compare-route-b"></select></label>
+            <button id="compare-models" class="secondary" type="button">开始对比</button>
+          </div>
+          <p id="compare-model-status" class="status-line" role="status"></p>
+          <div id="compare-model-results"></div>
+        </section>
+      </section>
+
+      <section id="protection-panel" data-panel="protection" hidden>
+        <div class="protection-card">
+          <strong>登录与会话保护</strong>
+          <p id="protection-saved">正在读取会话保存状态。</p>
+          <ul><li>打开的页面保留独立登录数据</li><li>定时及退出前保存会话</li><li>网络中断后尝试恢复</li></ul>
+          <p class="hint">平台主动过期或要求安全验证时，仍需重新登录。</p>
+        </div>
+      </section>
+    </div>
+    <div id="policy-binding-backdrop" hidden>
+      <section id="policy-binding-dialog" role="dialog" aria-labelledby="policy-binding-title" aria-describedby="policy-binding-status">
+        <div class="modal-heading">
+          <h2 id="policy-binding-title">确认并保存联系人</h2>
+          <button id="policy-binding-close" class="icon-button" type="button" aria-label="关闭绑定对话框">×</button>
+        </div>
+        <p id="policy-binding-summary"></p>
+        <p id="policy-binding-status" role="status"></p>
+        <div class="button-row">
+          <button id="policy-binding-later" class="secondary" type="button">稍后绑定</button>
+          <button id="policy-binding-submit" class="primary" type="button">读取会话编号</button>
+          <button id="policy-binding-apply" class="primary" type="button" hidden>确认并保存</button>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <div id="overlay" hidden>
+    <section id="add-panel" class="modal account-modal" role="dialog" aria-modal="true" aria-labelledby="add-title" hidden>
+      <div class="modal-heading"><h2 id="add-title">添加账号</h2><button class="close-modal icon-button" type="button" aria-label="关闭添加账号">×</button></div>
+      <p class="hint">每个账号使用独立登录数据。</p>
+      <form id="account-form">
+        <div id="platform-choices" aria-label="选择平台"></div>
+        <label class="field">账号名称<input id="account-name" required maxlength="32" autocomplete="off"></label>
+        <button id="create-account" class="primary" type="submit">添加并打开</button>
+      </form>
+      <p id="account-status" class="status-line" role="status"></p>
+    </section>
+    <section id="manage-panel" class="modal manage-modal" role="dialog" aria-modal="true" aria-labelledby="manage-title" hidden>
+      <div class="modal-heading"><h2 id="manage-title">账号管理</h2><button class="close-modal icon-button" type="button" aria-label="关闭账号管理">×</button></div>
+      <p class="hint">关掉窗口会保留登录资料。移除的账号可从下方恢复。</p>
+      <div id="managed-accounts" class="item-list"></div>
+      <details id="removed-section" class="advanced" hidden><summary>已移除账号 <span id="removed-count"></span></summary><div id="removed-accounts" class="item-list"></div></details>
+      <div class="panel-actions"><button id="manage-add" class="secondary" type="button">＋ 添加账号</button></div>
+      <p id="manage-status" class="status-line" role="status"></p>
+    </section>
+    <section id="rename-panel" class="modal rename-modal" role="dialog" aria-modal="true" aria-labelledby="rename-title" hidden>
+      <div class="modal-heading"><h2 id="rename-title">重命名账号</h2><button class="close-modal icon-button" type="button" aria-label="关闭重命名">×</button></div>
+      <form id="rename-form">
+        <label class="field">账号名称<input id="rename-name" required maxlength="32" autocomplete="off"></label>
+        <button class="primary" type="submit">保存名称</button>
+      </form>
+      <p id="rename-status" class="status-line" role="status"></p>
+    </section>
+  </div>
+  <script src="message-sounds.js"></script>
+  <script src="shell.js"></script>
+</body>
+</html>

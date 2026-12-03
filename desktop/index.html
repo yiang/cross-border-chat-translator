@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>跨境聊天翻译</title><link rel="stylesheet" href="style.css"></head>
+<body><header><div class="brand">译</div><div><h1>跨境聊天翻译</h1><p>独立桌面客户端 · 模型 API 直连</p></div><span class="version">个人直连版 0.3</span></header>
+<aside><div class="section-label">模型连接</div><p class="intro">填写你可用的 API 服务。Key 由系统加密保存在本机，电脑直接请求模型。</p>
+<form id="settings"><label>API 地址<input id="endpoint" type="url" placeholder="https://你的服务域名/v1" required spellcheck="false"></label>
+<label>模型名称<input id="model" placeholder="填写服务商提供的模型 ID" required maxlength="160" autocomplete="off" spellcheck="false"></label>
+<label>API Key<input id="apiKey" type="password" placeholder="仅保存在本机；本地服务可留空" autocomplete="off" spellcheck="false"></label>
+<div class="divider"></div><div class="section-label">翻译方向</div><label>对方消息翻译成<select id="receiveLang"></select></label><label>我的输入翻译成<select id="sendLang"></select></label>
+<label class="check"><input id="autoReceive" type="checkbox" checked><span>自动翻译可见的收到消息</span></label><p class="hint">输入中文后，Enter 或聊天发送按钮会翻译并发送；Shift+Enter 换行。也可使用“预览翻译”。</p>
+<button id="save" type="submit">保存设置</button><button id="test" class="secondary" type="button">测试模型连接</button></form>
+<p id="status" role="status">正在读取设置…</p><button id="reload" class="text" type="button">↻ 刷新聊天页面</button>
+<footer>先扫码登录 WhatsApp，再设置语言。<br>接口需兼容 OpenAI Chat Completions，并符合服务商的地区及账号使用条件。本版本仅处理普通文字。</footer></aside>
+<main><div class="placeholder"><h2>WhatsApp</h2><p>正在打开聊天页面…</p></div></main><script src="renderer.js"></script></body></html>
