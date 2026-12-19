@@ -67,21 +67,24 @@ jobs:
           cache-to: type=gha,mode=max
 
   tcr:
-    name: Mirror image to Tencent Cloud TCR
+    name: Publish image to Tencent Cloud TCR
     needs: docker
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
-      - name: Verify Tencent Cloud TCR secrets
+      - name: Verify required secrets
         env:
           TCR_REGISTRY: ${{ secrets.TCR_REGISTRY }}
           TCR_NAMESPACE: ${{ secrets.TCR_NAMESPACE }}
           TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
           TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+          SERVER_IP: ${{ secrets.SERVER_IP }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         run: |
           missing=0
-          for name in TCR_REGISTRY TCR_NAMESPACE TCR_USERNAME TCR_PASSWORD; do
+          for name in TCR_REGISTRY TCR_NAMESPACE TCR_USERNAME TCR_PASSWORD SERVER_IP SERVER_USER SSH_PRIVATE_KEY; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing repository secret: ${name}. Configure it under Settings -> Secrets and variables -> Actions."
               missing=1
@@ -89,72 +92,115 @@ jobs:
           done
           exit "${missing}"
 
-      - name: Install skopeo
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq skopeo
-          skopeo --version
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Log in to Tencent Cloud Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ secrets.TCR_REGISTRY }}
-          username: ${{ secrets.TCR_USERNAME }}
-          password: ${{ secrets.TCR_PASSWORD }}
-
-      - name: Copy image from GHCR to Tencent Cloud TCR
+      - name: Resolve linux/amd64 image manifest digest on GHCR
+        id: digest
         env:
           DIGEST: ${{ needs.docker.outputs.digest }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DIGEST}" ]; then
+            echo "::error::GHCR build digest output is empty; cannot publish to TCR."
+            exit 1
+          fi
+          token=$(curl -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:${REPO}:pull" | jq -r '.token')
+          manifest=$(curl -fsSL \
+            -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
+            "https://ghcr.io/v2/${REPO}/manifests/${DIGEST}")
+          amd=$(jq -r '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest][0] // empty' <<< "${manifest}")
+          if [ -z "${amd}" ]; then
+            amd="${DIGEST}"
+          fi
+          echo "digest=${amd}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved linux/amd64 manifest digest: ${amd}"
+
+      - name: Mirror GHCR image to Tencent Cloud TCR via Tencent Cloud server
+        env:
           TCR_REGISTRY: ${{ secrets.TCR_REGISTRY }}
           TCR_NAMESPACE: ${{ secrets.TCR_NAMESPACE }}
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+          SERVER_IP: ${{ secrets.SERVER_IP }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          GHCR_IMAGE: ghcr.io/${{ github.repository }}@${{ steps.digest.outputs.digest }}
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
 
-          if [ -z "${DIGEST}" ]; then
-            echo "::error::GHCR digest output is empty; cannot mirror image to TCR."
-            exit 1
-          fi
-
-          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
-          if [ ! -f "${authfile}" ]; then
-            echo "::error::Docker auth file not found: ${authfile}"
-            exit 1
-          fi
-
-          source="docker://ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
-          target="${TCR_REGISTRY}/${TCR_NAMESPACE}/${IMAGE_NAME}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > ~/.ssh/key
+          chmod 600 ~/.ssh/key
+          ssh-keyscan -T 15 -H "${SERVER_IP}" >> ~/.ssh/known_hosts 2>/dev/null
 
           tags=("sha-${COMMIT_SHA:0:7}")
           if [ "${REF_NAME}" = "${DEFAULT_BRANCH}" ]; then
             tags+=("${REF_NAME}" "latest")
           fi
+          target="${TCR_REGISTRY}/${TCR_NAMESPACE}/${IMAGE_NAME}"
 
-          for tag in "${tags[@]}"; do
-            echo "Mirroring ${source} -> ${target}:${tag}"
-            skopeo copy \
-              --retry-times 3 \
-              --override-os linux \
-              --override-arch amd64 \
-              --format v2s2 \
-              --src-authfile "${authfile}" \
-              --dest-authfile "${authfile}" \
-              "${source}" "docker://${target}:${tag}"
+          cat > /tmp/tcr-mirror.sh <<'REMOTE_SCRIPT'
+          set -euo pipefail
+
+          SOURCE="$1"
+          TARGET="$2"
+          REGISTRY="$3"
+          USERNAME="$4"
+          shift 4
+          TAGS=("$@")
+
+          refs=()
+          for tag in "${TAGS[@]}"; do
+            refs+=("${TARGET}:${tag}")
           done
+
+          WORK_DIR="$(mktemp -d)"
+          export DOCKER_CONFIG="${WORK_DIR}/docker-config"
+          mkdir -p "${DOCKER_CONFIG}"
+
+          cleanup() {
+            docker image rm -f "${refs[@]}" "${SOURCE}" >/dev/null 2>&1 || true
+            rm -rf "${WORK_DIR}"
+          }
+          trap cleanup EXIT
+
+          echo ">>> Pulling ${SOURCE} on Tencent Cloud server (network inside mainland China)..."
+          docker pull "${SOURCE}"
+
+          for ref in "${refs[@]}"; do
+            docker tag "${SOURCE}" "${ref}"
+          done
+
+          echo ">>> Logging in to ${REGISTRY}..."
+          printf '%s\n' "${TCR_PASSWORD}" | docker login "${REGISTRY}" --username "${USERNAME}" --password-stdin >/dev/null
+
+          for ref in "${refs[@]}"; do
+            echo ">>> Pushing ${ref}..."
+            docker push "${ref}"
+          done
+
+          echo ">>> All tags pushed to ${TARGET}."
+          REMOTE_SCRIPT
+
+          {
+            printf 'TCR_PASSWORD=%q\n' "${TCR_PASSWORD}"
+            cat /tmp/tcr-mirror.sh
+          } | ssh \
+                -o BatchMode=yes \
+                -o ConnectTimeout=20 \
+                -o ServerAliveInterval=20 \
+                -o ServerAliveCountMax=10 \
+                -i ~/.ssh/key \
+                "${SERVER_USER}@${SERVER_IP}" \
+                "bash -s -- '${GHCR_IMAGE}' '${target}' '${TCR_REGISTRY}' '${TCR_USERNAME}' ${tags[*]}"
 
           {
             echo "### Tencent Cloud TCR"
             echo ""
-            echo "Mirrored \`${source}\` to:"
+            echo "Published \`${GHCR_IMAGE}\` to:"
             echo ""
             for tag in "${tags[@]}"; do
               echo "- \`${target}:${tag}\`"
