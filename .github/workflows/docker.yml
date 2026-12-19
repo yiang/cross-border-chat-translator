@@ -71,7 +71,7 @@ jobs:
     needs: docker
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Verify required secrets
         env:
@@ -83,6 +83,7 @@ jobs:
           SERVER_USER: ${{ secrets.SERVER_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         run: |
+          set -euo pipefail
           missing=0
           for name in TCR_REGISTRY TCR_NAMESPACE TCR_USERNAME TCR_PASSWORD SERVER_IP SERVER_USER SSH_PRIVATE_KEY; do
             if [ -z "${!name}" ]; then
@@ -92,30 +93,7 @@ jobs:
           done
           exit "${missing}"
 
-      - name: Resolve linux/amd64 image manifest digest on GHCR
-        id: digest
-        env:
-          DIGEST: ${{ needs.docker.outputs.digest }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          if [ -z "${DIGEST}" ]; then
-            echo "::error::GHCR build digest output is empty; cannot publish to TCR."
-            exit 1
-          fi
-          token=$(curl -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:${REPO}:pull" | jq -r '.token')
-          manifest=$(curl -fsSL \
-            -H "Authorization: Bearer ${token}" \
-            -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
-            "https://ghcr.io/v2/${REPO}/manifests/${DIGEST}")
-          amd=$(jq -r '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest][0] // empty' <<< "${manifest}")
-          if [ -z "${amd}" ]; then
-            amd="${DIGEST}"
-          fi
-          echo "digest=${amd}" >> "${GITHUB_OUTPUT}"
-          echo "Resolved linux/amd64 manifest digest: ${amd}"
-
-      - name: Relay image through Tencent Cloud server and push to Tencent Cloud TCR
+      - name: Build image on Tencent Cloud server and push to TCR
         env:
           TCR_REGISTRY: ${{ secrets.TCR_REGISTRY }}
           TCR_NAMESPACE: ${{ secrets.TCR_NAMESPACE }}
@@ -124,7 +102,6 @@ jobs:
           SERVER_IP: ${{ secrets.SERVER_IP }}
           SERVER_USER: ${{ secrets.SERVER_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          GHCR_IMAGE: ghcr.io/${{ github.repository }}@${{ steps.digest.outputs.digest }}
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           COMMIT_SHA: ${{ github.sha }}
@@ -135,10 +112,6 @@ jobs:
           printf '%s\n' "${SSH_PRIVATE_KEY}" > ~/.ssh/key
           chmod 600 ~/.ssh/key
           ssh-keyscan -T 15 -H "${SERVER_IP}" >> ~/.ssh/known_hosts 2>/dev/null
-
-          # Transfer chunks strictly one at a time. The relay server's sshd rejects
-          # concurrent sessions (MaxSessions) and multiplexing made retries pile up
-          # channels. A single short-lived connection per chunk avoids both limits.
           ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i ~/.ssh/key)
 
           echo ">>> SSH diagnostic: private key metadata..."
@@ -152,12 +125,11 @@ jobs:
           else
             echo "::warning::ssh-keygen could not parse the private key; it may be malformed, passphrase-encrypted, or incomplete."
           fi
-          echo ">>> SSH diagnostic: testing authentication to ${SERVER_USER}@${SERVER_IP} (verbose)..."
-          if ssh -v "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" "echo __SSH_AUTH_OK__"; then
+          echo ">>> SSH diagnostic: testing authentication to ${SERVER_USER}@${SERVER_IP}..."
+          if ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" "echo __SSH_AUTH_OK__"; then
             echo ">>> SSH authentication OK."
           else
-            echo "::error::SSH authentication failed. In the verbose log above, look for 'Permission denied', 'Offering public key' and 'Load key' lines."
-            echo "::error::Verify SERVER_USER / SERVER_IP, and that SSH_PRIVATE_KEY matches the server's ~/.ssh/authorized_keys (and has no passphrase)."
+            echo "::error::SSH authentication failed. Verify SERVER_USER / SERVER_IP and SSH_PRIVATE_KEY against the server's authorized_keys."
             exit 1
           fi
 
@@ -167,65 +139,33 @@ jobs:
           fi
           target="${TCR_REGISTRY}/${TCR_NAMESPACE}/${IMAGE_NAME}"
           local_tag="${IMAGE_NAME}:tcr-transfer"
+          remote_dir="/tmp/tcr-build-${COMMIT_SHA:0:7}"
 
-          echo ">>> Pulling ${GHCR_IMAGE} on the GitHub runner..."
-          timeout 600s docker pull "${GHCR_IMAGE}"
-          docker tag "${GHCR_IMAGE}" "${local_tag}"
+          # Stream source instead of a 361MB image: ~1MB crosses the 3Mbps
+          # Lighthouse link in seconds over one SSH pipe, no chunks or parallelism.
+          echo ">>> Preparing remote build directory..."
+          ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" "rm -rf '${remote_dir}' && mkdir -p '${remote_dir}'"
 
-          # The Tencent Cloud server is inside mainland China and cannot reliably
-          # reach ghcr.io directly, so transfer the image over SSH in chunks.
-          echo ">>> Saving image locally..."
-          work_dir=$(mktemp -d)
-          docker save "${local_tag}" | gzip -1 > "${work_dir}/image.tar.gz"
-          total_size=$(stat -c%s "${work_dir}/image.tar.gz")
-          echo ">>> Compressed image size: $((total_size / 1024 / 1024)) MB"
+          echo ">>> Streaming source to ${SERVER_USER}@${SERVER_IP}..."
+          tar -czf - Dockerfile package*.json desktop shared docker | \
+            ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" "tar -xzf - -C '${remote_dir}'"
+          echo ">>> Source uploaded."
 
-          split -b 24M -d "${work_dir}/image.tar.gz" "${work_dir}/part_"
-          remote_dir="/tmp/tcr-relay-${COMMIT_SHA:0:7}"
-          ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" "mkdir -p '${remote_dir}'"
-
-          echo ">>> Transferring image chunks to Tencent Cloud server over SSH (sequential, one connection per chunk)..."
-          chunk_fail=0
-          for part_file in "${work_dir}"/part_*; do
-            chunk_name=$(basename "${part_file}")
-            echo ">>> uploading ${chunk_name} ($(( $(stat -c%s "${part_file}") / 1024 / 1024 )) MB)..."
-            uploaded=0
-            for attempt in 1 2 3; do
-              if timeout 180s ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" \
-                   "cat > '${remote_dir}/${chunk_name}.tmp' && mv '${remote_dir}/${chunk_name}.tmp' '${remote_dir}/${chunk_name}'" \
-                   < "${part_file}"; then
-                echo ">>> ${chunk_name} uploaded ($(( $(stat -c%s "${part_file}") / 1024 / 1024 )) MB)"
-                uploaded=1
-                break
-              fi
-              echo "::warning::Chunk ${chunk_name} attempt ${attempt} failed; retrying..."
-              sleep 3
-            done
-            if [ "${uploaded}" != "1" ]; then
-              echo "::error::Chunk ${chunk_name} failed after 3 attempts."
-              chunk_fail=1
-              break
-            fi
-          done
-          if [ "${chunk_fail}" != "0" ]; then
-            echo "::error::Failed to transfer all image chunks to ${SERVER_IP}."
-            exit 1
-          fi
-
-          echo ">>> Loading image into Docker on Tencent Cloud server..."
-          timeout 300s ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" \
-            "cat '${remote_dir}'/part_* | gunzip | docker load && rm -rf '${remote_dir}'"
-
-          echo ">>> Tagging and pushing to TCR on Tencent Cloud server..."
-          cat > /tmp/tcr-push.sh <<'REMOTE_SCRIPT'
+          cat > /tmp/tcr-build-push.sh <<'REMOTE_SCRIPT'
           set -euo pipefail
 
-          SOURCE="$1"
-          TARGET="$2"
-          REGISTRY="$3"
-          USERNAME="$4"
-          shift 4
+          SOURCE_DIR="$1"
+          LOCAL_TAG="$2"
+          TARGET="$3"
+          REGISTRY="$4"
+          USERNAME="$5"
+          shift 5
           TAGS=("$@")
+
+          echo ">>> Building image on server from source..."
+          docker build \
+            --build-arg 'ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/' \
+            -t "${LOCAL_TAG}" "${SOURCE_DIR}"
 
           refs=()
           for tag in "${TAGS[@]}"; do
@@ -237,13 +177,13 @@ jobs:
           mkdir -p "${DOCKER_CONFIG}"
 
           cleanup() {
-            docker image rm -f "${refs[@]}" "${SOURCE}" >/dev/null 2>&1 || true
-            rm -rf "${WORK_DIR}"
+            docker image rm -f "${refs[@]}" "${LOCAL_TAG}" >/dev/null 2>&1 || true
+            rm -rf "${WORK_DIR}" "${SOURCE_DIR}"
           }
           trap cleanup EXIT
 
           for ref in "${refs[@]}"; do
-            docker tag "${SOURCE}" "${ref}"
+            docker tag "${LOCAL_TAG}" "${ref}"
           done
 
           echo ">>> Logging in to ${REGISTRY}..."
@@ -257,17 +197,18 @@ jobs:
           echo ">>> All tags pushed to ${TARGET}."
           REMOTE_SCRIPT
 
+          echo ">>> Building on server and pushing to TCR..."
           {
             printf 'TCR_PASSWORD=%q\n' "${TCR_PASSWORD}"
-            cat /tmp/tcr-push.sh
+            cat /tmp/tcr-build-push.sh
           } | ssh "${ssh_opts[@]}" \
                 "${SERVER_USER}@${SERVER_IP}" \
-                "bash -s -- '${local_tag}' '${target}' '${TCR_REGISTRY}' '${TCR_USERNAME}' ${tags[*]}"
+                "bash -s -- '${remote_dir}' '${local_tag}' '${target}' '${TCR_REGISTRY}' '${TCR_USERNAME}' ${tags[*]}"
 
           {
             echo "### Tencent Cloud TCR"
             echo ""
-            echo "Published \`${GHCR_IMAGE}\` to:"
+            echo "Built on Tencent Cloud server from source (commit \`${COMMIT_SHA:0:7}\`) and published to:"
             echo ""
             for tag in "${tags[@]}"; do
               echo "- \`${target}:${tag}\`"
