@@ -66,8 +66,12 @@ WORKDIR /app
 USER node:node
 
 COPY --chown=node:node package*.json ./
+# Fail the build loudly if the Electron binary was not fetched (a silent
+# postinstall failure otherwise bakes a broken image with no electron/dist).
 RUN npm install --no-audit --no-fund \
- && npm cache clean --force
+ && npm cache clean --force \
+ && test -x /app/node_modules/electron/dist/electron \
+ && echo "[dockerfile] Electron binary present: $(cat /app/node_modules/electron/path.txt 2>/dev/null || echo electron)"
 
 COPY --chown=node:node desktop ./desktop
 COPY --chown=node:node shared ./shared
