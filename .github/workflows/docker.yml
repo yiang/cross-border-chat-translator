@@ -136,7 +136,13 @@ jobs:
           chmod 600 ~/.ssh/key
           ssh-keyscan -T 15 -H "${SERVER_IP}" >> ~/.ssh/known_hosts 2>/dev/null
 
-          ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i ~/.ssh/key)
+          # Multiplex every SSH session over one TCP connection. Opening one connection
+          # per chunk trips sshd MaxStartups/MaxSessions on the relay server and gets
+          # reset during handshake. ControlPersist outlives the whole job.
+          mux_socket="/tmp/tcr-ssh-mux-%r@%h:%p"
+          ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+                    -o ControlMaster=auto -o ControlPath="${mux_socket}" -o ControlPersist=1200 \
+                    -i ~/.ssh/key)
 
           echo ">>> SSH diagnostic: private key metadata..."
           echo ">>> key header: $(head -n 1 ~/.ssh/key)"
@@ -181,13 +187,16 @@ jobs:
           remote_dir="/tmp/tcr-relay-${COMMIT_SHA:0:7}"
           ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" "mkdir -p '${remote_dir}'"
 
-          echo ">>> Transferring image chunks to Tencent Cloud server over SSH (parallel)..."
+          echo ">>> Transferring image chunks to Tencent Cloud server over SSH (max 4 parallel, multiplexed)..."
+          max_parallel=4
+          active=0
           pids=()
+          chunk_fail=0
           for part_file in "${work_dir}"/part_*; do
             chunk_name=$(basename "${part_file}")
             (
               echo ">>> uploading ${chunk_name} ($(( $(stat -c%s "${part_file}") / 1024 / 1024 )) MB)..."
-              for attempt in 1 2; do
+              for attempt in 1 2 3; do
                 if timeout 180s ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" \
                      "cat > '${remote_dir}/${chunk_name}.tmp' && mv '${remote_dir}/${chunk_name}.tmp' '${remote_dir}/${chunk_name}'" \
                      < "${part_file}"; then
@@ -197,13 +206,19 @@ jobs:
                 echo "::warning::Chunk ${chunk_name} attempt ${attempt} failed; retrying..."
                 sleep 3
               done
-              echo "::error::Chunk ${chunk_name} failed after 2 attempts."
+              echo "::error::Chunk ${chunk_name} failed after 3 attempts."
               exit 1
             ) &
             pids+=("$!")
+            active=$((active + 1))
+            if [ "${active}" -ge "${max_parallel}" ]; then
+              for pid in "${pids[@]}"; do
+                wait "${pid}" || chunk_fail=1
+              done
+              pids=()
+              active=0
+            fi
           done
-
-          chunk_fail=0
           for pid in "${pids[@]}"; do
             wait "${pid}" || chunk_fail=1
           done
