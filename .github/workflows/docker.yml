@@ -138,6 +138,26 @@ jobs:
 
           ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i ~/.ssh/key)
 
+          echo ">>> SSH diagnostic: private key metadata..."
+          echo ">>> key header: $(head -n 1 ~/.ssh/key)"
+          echo ">>> key line count: $(wc -l < ~/.ssh/key)"
+          if grep -q $'\r' ~/.ssh/key; then
+            echo "::warning::SSH private key contains CR (CRLF line endings); this often breaks authentication. Re-save the secret with LF endings."
+          fi
+          if ssh-keygen -lf ~/.ssh/key 2>&1; then
+            echo ">>> SSH diagnostic: private key parsed OK (fingerprint above)."
+          else
+            echo "::warning::ssh-keygen could not parse the private key; it may be malformed, passphrase-encrypted, or incomplete."
+          fi
+          echo ">>> SSH diagnostic: testing authentication to ${SERVER_USER}@${SERVER_IP} (verbose)..."
+          if ssh -v "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" "echo __SSH_AUTH_OK__"; then
+            echo ">>> SSH authentication OK."
+          else
+            echo "::error::SSH authentication failed. In the verbose log above, look for 'Permission denied', 'Offering public key' and 'Load key' lines."
+            echo "::error::Verify SERVER_USER / SERVER_IP, and that SSH_PRIVATE_KEY matches the server's ~/.ssh/authorized_keys (and has no passphrase)."
+            exit 1
+          fi
+
           tags=("sha-${COMMIT_SHA:0:7}")
           if [ "${REF_NAME}" = "${DEFAULT_BRANCH}" ]; then
             tags+=("${REF_NAME}" "latest")
