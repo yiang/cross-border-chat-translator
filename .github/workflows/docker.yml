@@ -115,7 +115,7 @@ jobs:
           echo "digest=${amd}" >> "${GITHUB_OUTPUT}"
           echo "Resolved linux/amd64 manifest digest: ${amd}"
 
-      - name: Mirror GHCR image to Tencent Cloud TCR via Tencent Cloud server
+      - name: Relay image through Tencent Cloud server and push to Tencent Cloud TCR
         env:
           TCR_REGISTRY: ${{ secrets.TCR_REGISTRY }}
           TCR_NAMESPACE: ${{ secrets.TCR_NAMESPACE }}
@@ -136,13 +136,38 @@ jobs:
           chmod 600 ~/.ssh/key
           ssh-keyscan -T 15 -H "${SERVER_IP}" >> ~/.ssh/known_hosts 2>/dev/null
 
+          ssh_opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=20 -o ServerAliveCountMax=30 -i ~/.ssh/key)
+
           tags=("sha-${COMMIT_SHA:0:7}")
           if [ "${REF_NAME}" = "${DEFAULT_BRANCH}" ]; then
             tags+=("${REF_NAME}" "latest")
           fi
           target="${TCR_REGISTRY}/${TCR_NAMESPACE}/${IMAGE_NAME}"
+          local_tag="${IMAGE_NAME}:tcr-transfer"
 
-          cat > /tmp/tcr-mirror.sh <<'REMOTE_SCRIPT'
+          echo ">>> Pulling ${GHCR_IMAGE} on the GitHub runner..."
+          docker pull "${GHCR_IMAGE}"
+          docker tag "${GHCR_IMAGE}" "${local_tag}"
+
+          # The Tencent Cloud server is inside mainland China and cannot reliably
+          # reach ghcr.io directly, so stream the image over SSH instead.
+          transferred=0
+          for attempt in 1 2 3; do
+            echo ">>> Streaming ${local_tag} to Tencent Cloud server over SSH (attempt ${attempt})..."
+            if docker save "${local_tag}" | gzip -1 | ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" 'gunzip | docker load'; then
+              transferred=1
+              break
+            fi
+            echo "::warning::Image transfer attempt ${attempt} failed; retrying..."
+            sleep 10
+          done
+          if [ "${transferred}" != "1" ]; then
+            echo "::error::Failed to transfer the image to ${SERVER_IP} over SSH."
+            exit 1
+          fi
+
+          echo ">>> Tagging and pushing to TCR on Tencent Cloud server..."
+          cat > /tmp/tcr-push.sh <<'REMOTE_SCRIPT'
           set -euo pipefail
 
           SOURCE="$1"
@@ -167,9 +192,6 @@ jobs:
           }
           trap cleanup EXIT
 
-          echo ">>> Pulling ${SOURCE} on Tencent Cloud server (network inside mainland China)..."
-          docker pull "${SOURCE}"
-
           for ref in "${refs[@]}"; do
             docker tag "${SOURCE}" "${ref}"
           done
@@ -187,15 +209,10 @@ jobs:
 
           {
             printf 'TCR_PASSWORD=%q\n' "${TCR_PASSWORD}"
-            cat /tmp/tcr-mirror.sh
-          } | ssh \
-                -o BatchMode=yes \
-                -o ConnectTimeout=20 \
-                -o ServerAliveInterval=20 \
-                -o ServerAliveCountMax=10 \
-                -i ~/.ssh/key \
+            cat /tmp/tcr-push.sh
+          } | ssh "${ssh_opts[@]}" \
                 "${SERVER_USER}@${SERVER_IP}" \
-                "bash -s -- '${GHCR_IMAGE}' '${target}' '${TCR_REGISTRY}' '${TCR_USERNAME}' ${tags[*]}"
+                "bash -s -- '${local_tag}' '${target}' '${TCR_REGISTRY}' '${TCR_USERNAME}' ${tags[*]}"
 
           {
             echo "### Tencent Cloud TCR"
