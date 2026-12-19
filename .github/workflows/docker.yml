@@ -183,7 +183,6 @@ jobs:
 
           echo ">>> Building image on server from source..."
           docker build \
-            --no-cache \
             --build-arg 'ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/' \
             -t "${LOCAL_TAG}" "${SOURCE_DIR}"
 

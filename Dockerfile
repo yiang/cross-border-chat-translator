@@ -66,9 +66,12 @@ WORKDIR /app
 USER node:node
 
 COPY --chown=node:node package*.json ./
-# Fail the build loudly if the Electron binary was not fetched (a silent
-# postinstall failure otherwise bakes a broken image with no electron/dist).
+# electron 45.x ships install.js but dropped the npm "postinstall" hook, so a
+# plain `npm install` fetches only the JS wrapper and NOT the ~100MB binary.
+# Invoke install.js explicitly (honouring ELECTRON_MIRROR) and fail loudly if
+# the binary is still missing, so we never bake a broken image again.
 RUN npm install --no-audit --no-fund \
+ && node node_modules/electron/install.js \
  && npm cache clean --force \
  && test -x /app/node_modules/electron/dist/electron \
  && echo "[dockerfile] Electron binary present: $(cat /app/node_modules/electron/path.txt 2>/dev/null || echo electron)"
