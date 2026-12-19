@@ -71,7 +71,7 @@ jobs:
     needs: docker
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
       - name: Verify required secrets
         env:
@@ -136,7 +136,7 @@ jobs:
           chmod 600 ~/.ssh/key
           ssh-keyscan -T 15 -H "${SERVER_IP}" >> ~/.ssh/known_hosts 2>/dev/null
 
-          ssh_opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=20 -o ServerAliveCountMax=30 -i ~/.ssh/key)
+          ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i ~/.ssh/key)
 
           tags=("sha-${COMMIT_SHA:0:7}")
           if [ "${REF_NAME}" = "${DEFAULT_BRANCH}" ]; then
@@ -146,7 +146,7 @@ jobs:
           local_tag="${IMAGE_NAME}:tcr-transfer"
 
           echo ">>> Pulling ${GHCR_IMAGE} on the GitHub runner..."
-          docker pull "${GHCR_IMAGE}"
+          timeout 600s docker pull "${GHCR_IMAGE}"
           docker tag "${GHCR_IMAGE}" "${local_tag}"
 
           # The Tencent Cloud server is inside mainland China and cannot reliably
@@ -167,17 +167,17 @@ jobs:
             chunk_name=$(basename "${part_file}")
             (
               echo ">>> uploading ${chunk_name} ($(( $(stat -c%s "${part_file}") / 1024 / 1024 )) MB)..."
-              for attempt in 1 2 3; do
-                if ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" \
+              for attempt in 1 2; do
+                if timeout 180s ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" \
                      "cat > '${remote_dir}/${chunk_name}.tmp' && mv '${remote_dir}/${chunk_name}.tmp' '${remote_dir}/${chunk_name}'" \
                      < "${part_file}"; then
                   echo ">>> ${chunk_name} uploaded ($(( $(stat -c%s "${part_file}") / 1024 / 1024 )) MB)"
                   exit 0
                 fi
                 echo "::warning::Chunk ${chunk_name} attempt ${attempt} failed; retrying..."
-                sleep 5
+                sleep 3
               done
-              echo "::error::Chunk ${chunk_name} failed after 3 attempts."
+              echo "::error::Chunk ${chunk_name} failed after 2 attempts."
               exit 1
             ) &
             pids+=("$!")
@@ -193,7 +193,7 @@ jobs:
           fi
 
           echo ">>> Loading image into Docker on Tencent Cloud server..."
-          ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" \
+          timeout 300s ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" \
             "cat '${remote_dir}'/part_* | gunzip | docker load && rm -rf '${remote_dir}'"
 
           echo ">>> Tagging and pushing to TCR on Tencent Cloud server..."
@@ -231,7 +231,7 @@ jobs:
 
           for ref in "${refs[@]}"; do
             echo ">>> Pushing ${ref}..."
-            docker push "${ref}"
+            timeout 300s docker push "${ref}"
           done
 
           echo ">>> All tags pushed to ${TARGET}."
