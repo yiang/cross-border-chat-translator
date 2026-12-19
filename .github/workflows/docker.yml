@@ -111,6 +111,17 @@ jobs:
         run: |
           set -euo pipefail
 
+          # TCR personal edition uses a fixed bare host. A scheme (https://) or a
+          # trailing path in TCR_REGISTRY makes docker request /<path>/v2/ and TCR
+          # replies with "unauthorized: no scope specify". Normalize to bare host.
+          echo ">>> TCR registry raw: '${TCR_REGISTRY}'"
+          TCR_REGISTRY="${TCR_REGISTRY#http://}"
+          TCR_REGISTRY="${TCR_REGISTRY#https://}"
+          TCR_REGISTRY="${TCR_REGISTRY%%/*}"
+          TCR_REGISTRY="${TCR_REGISTRY%/}"
+          echo ">>> TCR registry normalized: '${TCR_REGISTRY}'"
+          echo ">>> TCR username: '${TCR_USERNAME}'"
+
           mkdir -p ~/.ssh
           printf '%s\n' "${SSH_PRIVATE_KEY}" > ~/.ssh/key
           chmod 600 ~/.ssh/key
