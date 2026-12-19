@@ -157,7 +157,7 @@ jobs:
           total_size=$(stat -c%s "${work_dir}/image.tar.gz")
           echo ">>> Compressed image size: $((total_size / 1024 / 1024)) MB"
 
-          split -b 48M -d "${work_dir}/image.tar.gz" "${work_dir}/part_"
+          split -b 24M -d "${work_dir}/image.tar.gz" "${work_dir}/part_"
           remote_dir="/tmp/tcr-relay-${COMMIT_SHA:0:7}"
           ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" "mkdir -p '${remote_dir}'"
 
@@ -166,6 +166,7 @@ jobs:
           for part_file in "${work_dir}"/part_*; do
             chunk_name=$(basename "${part_file}")
             (
+              echo ">>> uploading ${chunk_name} ($(( $(stat -c%s "${part_file}") / 1024 / 1024 )) MB)..."
               for attempt in 1 2 3; do
                 if ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" \
                      "cat > '${remote_dir}/${chunk_name}.tmp' && mv '${remote_dir}/${chunk_name}.tmp' '${remote_dir}/${chunk_name}'" \
