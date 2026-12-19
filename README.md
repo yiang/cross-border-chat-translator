@@ -176,6 +176,23 @@ docker run -d \
 ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ docker compose build
 ```
 
+**4. GitHub Actions 自动构建并推送 GHCR**
+
+推送到 `main`、提交 Pull Request 或手动运行 `Docker Build and Push` 工作流时，GitHub Actions 会自动构建镜像；非 Pull Request 构建会推送到：
+
+```text
+ghcr.io/yiang/cross-border-chat-translator:latest
+ghcr.io/yiang/cross-border-chat-translator:sha-<commit>
+```
+
+服务器可直接拉取：
+
+```bash
+docker pull ghcr.io/yiang/cross-border-chat-translator:latest
+```
+
+> 如果希望公开匿名拉取，请在 GitHub 仓库的 Packages 页面将对应 GHCR 镜像改为 Public。
+
 > **代理说明**：容器里的 `127.0.0.1` 指容器自身，代理若运行在宿主机请使用 `host.docker.internal`（Compose 已配置）或宿主机局域网 IP；宿主机代理需允许容器访问（例如开启 Allow LAN、监听 `0.0.0.0` 并放行防火墙）。`PROXY_SERVER` 只作用于 Chromium 社交页面；模型 API 请求由 Node `fetch` 发出，不会自动跟随该参数。
 >
 > **安全说明**：8081 端口等同于远程桌面入口，请勿在无密码、无防火墙或无 HTTPS 鉴权的情况下直接暴露到公网。容器没有桌面钥匙串，Electron 会使用 `basic_text` 后端保存本地数据；请妥善保护 `/data` 数据卷和宿主机，并建议将 noVNC 放在带 HTTPS 与登录认证的反向代理之后。
@@ -241,6 +258,8 @@ cross-border-chat-translator/
 │   └── entrypoint.sh              # 容器启动脚本：虚拟桌面、VNC、noVNC 与 Electron
 ├── CHANGELOG.md                   # 脱敏版核心版本迭代记录（v0.2 → v0.8.9）
 ├── package.json                   # Electron 项目清单
+├── .github/
+│   └── workflows/docker.yml       # GitHub Actions：自动构建并推送 GHCR
 ├── .dockerignore                  # Docker 构建上下文排除清单
 ├── .gitignore                     # Git 忽略规则
 └── LICENSE                        # MIT 开源许可证
