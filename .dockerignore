@@ -1,0 +1,25 @@
+.git
+.gitignore
+.vscode
+.idea
+node_modules
+dist
+release
+docs
+README.md
+CHANGELOG.md
+LICENSE
+*.zip
+*.exe
+*.msi
+_更新备份_*
+User Data
+Partitions
+*.sqlite
+*.sqlite3
+*.log
+*.tmp
+.env
+.env.*
+*.key
+*.pem

@@ -1,0 +1,27 @@
+services:
+  translator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        ELECTRON_MIRROR: ${ELECTRON_MIRROR:-https://github.com/electron/electron/releases/download/}
+    image: cross-border-chat-translator:docker
+    container_name: cross-border-chat-translator
+    ports:
+      - "8081:8081"
+    environment:
+      VNC_PASSWORD: ${VNC_PASSWORD:-}
+      SCREEN_WIDTH: ${SCREEN_WIDTH:-1600}
+      SCREEN_HEIGHT: ${SCREEN_HEIGHT:-1000}
+      PROXY_SERVER: ${PROXY_SERVER:-}
+      PROXY_BYPASS_LIST: ${PROXY_BYPASS_LIST:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - translator_data:/data
+    shm_size: "1gb"
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+volumes:
+  translator_data:

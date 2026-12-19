@@ -9,7 +9,7 @@
 
 - [一、为什么做这个项目？（直击核心痛点）](#一为什么做这个项目直击核心痛点)
 - [二、界面演示与核心功能图解](#二界面演示与核心功能图解)
-- [三、手把手部署与上手教程（小白 / 开发者双路线）](#三手把手部署与上手教程小白--开发者双路线)
+- [三、手把手部署与上手教程（三种部署方式）](#三手把手部署与上手教程三种部署方式)
 - [四、功能特性全览（v0.8.9）](#四功能特性全览v089)
 - [五、使用规则、隐私安全与合规规范](#五使用规则隐私安全与合规规范)
 - [六、目录结构说明](#六目录结构说明)
@@ -75,7 +75,7 @@
 
 ---
 
-## 三、手把手部署与上手教程（小白 / 开发者双路线）
+## 三、手把手部署与上手教程（三种部署方式）
 
 ### 路线 A：纯新手「免安装直接用」（推荐，3 分钟跑通）
 
@@ -113,6 +113,72 @@ npm start
 ```
 
 > 📘 更详尽的按钮说明、图片配文翻译操作、客户备忘录用法与排错步骤，请阅读：[详细操作手册与使用规范 (docs/USAGE_AND_RULES.md)](docs/USAGE_AND_RULES.md)
+
+---
+
+### 路线 C：Docker 部署（浏览器访问 8081 端口）
+
+> 环境要求：Docker Engine 24+ / Docker Desktop（含 Docker Compose v2）。容器内通过 Xvfb + noVNC 运行原 Electron 界面，**8081 是远程桌面网页入口**，不是普通 REST 接口。
+
+**1. 使用 Docker Compose 启动（推荐）**
+
+```bash
+# 建议先设置远程桌面密码再启动
+VNC_PASSWORD='change88' docker compose up -d --build
+```
+
+启动完成后，在浏览器打开：
+
+```text
+http://localhost:8081/vnc.html?autoconnect=true&resize=scale&reconnect=true
+```
+
+首次启动需在远程桌面中扫码登录 WhatsApp。登录资料、账号列表、模型配置和聊天缓存保存在命名卷 `translator_data`（容器内 `/data`）中，重建容器不会丢失。
+
+常用命令：
+
+```bash
+docker compose logs -f       # 查看日志
+docker compose restart       # 重启
+docker compose down          # 停止并移除容器（保留数据卷）
+docker compose up -d --build # 更新代码后重新构建
+```
+
+**2. 不使用 Compose 直接运行**
+
+```bash
+docker build -t cross-border-chat-translator:latest .
+
+docker run -d \
+  --name cross-border-chat-translator \
+  --restart unless-stopped \
+  -p 8081:8081 \
+  -e VNC_PASSWORD='change88' \
+  -v translator_data:/data \
+  --shm-size=1g \
+  --add-host=host.docker.internal:host-gateway \
+  cross-border-chat-translator:latest
+```
+
+**3. 可选配置**
+
+| 变量 / 构建参数 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `VNC_PASSWORD` | 空 | noVNC 远程桌面密码；不设置时无密码，仅建议本机使用。传统 VNC 认证通常只使用前 8 个字符，公网访问请另加反向代理认证 |
+| `SCREEN_WIDTH` / `SCREEN_HEIGHT` | `1600` / `1000` | 容器内虚拟桌面分辨率 |
+| `PROXY_SERVER` | 空 | 让 WhatsApp / TikTok / Facebook 的 Chromium 流量走代理，如 `http://host.docker.internal:7890` 或 `socks5://host.docker.internal:1080` |
+| `PROXY_BYPASS_LIST` | 空 | 代理绕过列表，如 `localhost,127.0.0.1` |
+| `ELECTRON_MIRROR` | GitHub 官方地址 | Docker 构建参数；国内网络可指定 `https://npmmirror.com/mirrors/electron/` |
+
+国内网络使用镜像源构建示例：
+
+```bash
+ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ docker compose build
+```
+
+> **代理说明**：容器里的 `127.0.0.1` 指容器自身，代理若运行在宿主机请使用 `host.docker.internal`（Compose 已配置）或宿主机局域网 IP；宿主机代理需允许容器访问（例如开启 Allow LAN、监听 `0.0.0.0` 并放行防火墙）。`PROXY_SERVER` 只作用于 Chromium 社交页面；模型 API 请求由 Node `fetch` 发出，不会自动跟随该参数。
+>
+> **安全说明**：8081 端口等同于远程桌面入口，请勿在无密码、无防火墙或无 HTTPS 鉴权的情况下直接暴露到公网。容器没有桌面钥匙串，Electron 会使用 `basic_text` 后端保存本地数据；请妥善保护 `/data` 数据卷和宿主机，并建议将 noVNC 放在带 HTTPS 与登录认证的反向代理之后。
 
 ---
 
@@ -169,8 +235,13 @@ cross-border-chat-translator/
 ├── docs/
 │   ├── USAGE_AND_RULES.md         # 详细新手操作指南、使用规则与二次开发规范
 │   └── images/                    # 脱敏高清界面演示截图（01 ~ 06）
+├── Dockerfile                     # Docker 镜像构建文件（Xvfb + noVNC + Electron）
+├── docker-compose.yml             # 8081 端口与 /data 持久化卷编排
+├── docker/
+│   └── entrypoint.sh              # 容器启动脚本：虚拟桌面、VNC、noVNC 与 Electron
 ├── CHANGELOG.md                   # 脱敏版核心版本迭代记录（v0.2 → v0.8.9）
 ├── package.json                   # Electron 项目清单
+├── .dockerignore                  # Docker 构建上下文排除清单
 ├── .gitignore                     # Git 忽略规则
 └── LICENSE                        # MIT 开源许可证
 ```
