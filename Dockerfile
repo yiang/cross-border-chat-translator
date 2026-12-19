@@ -6,7 +6,7 @@ ARG ELECTRON_MIRROR=https://github.com/electron/electron/releases/download/
 
 ENV DEBIAN_FRONTEND=noninteractive \
     ELECTRON_MIRROR=${ELECTRON_MIRROR} \
-    HOME=/home/app \
+    HOME=/home/node \
     XDG_CONFIG_HOME=/data/config \
     XDG_CACHE_HOME=/data/cache \
     XDG_RUNTIME_DIR=/tmp/runtime-app \
@@ -58,21 +58,20 @@ RUN apt-get update \
       xvfb \
  && rm -rf /var/lib/apt/lists/*
 
-RUN groupadd --gid 1000 app \
- && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash app \
- && install -d -o 1000 -g 1000 /app /data/config /data/cache /tmp/runtime-app \
+# Reuse the node user (UID/GID 1000) already provided by the base image.
+RUN install -d -o node -g node /app /data /data/config /data/cache /tmp/runtime-app \
  && chmod 0700 /tmp/runtime-app
 
 WORKDIR /app
-USER 1000:1000
+USER node:node
 
-COPY --chown=1000:1000 package*.json ./
+COPY --chown=node:node package*.json ./
 RUN npm install --no-audit --no-fund \
  && npm cache clean --force
 
-COPY --chown=1000:1000 desktop ./desktop
-COPY --chown=1000:1000 shared ./shared
-COPY --chown=1000:1000 docker ./docker
+COPY --chown=node:node desktop ./desktop
+COPY --chown=node:node shared ./shared
+COPY --chown=node:node docker ./docker
 RUN chmod 0755 /app/docker/entrypoint.sh
 
 EXPOSE 8081

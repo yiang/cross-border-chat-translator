@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-export HOME="${HOME:-/home/app}"
+export HOME="${HOME:-/home/node}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-/data/config}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/data/cache}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/runtime-app}"
