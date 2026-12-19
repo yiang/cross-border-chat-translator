@@ -121,6 +121,11 @@ jobs:
           TCR_REGISTRY="${TCR_REGISTRY%/}"
           echo ">>> TCR registry normalized: '${TCR_REGISTRY}'"
           echo ">>> TCR username: '${TCR_USERNAME}'"
+          # Fingerprints are NOT secret values, so GitHub masking leaves them visible.
+          # Compare with the known-good manual login to find a corrupted secret.
+          echo ">>> [diag runner] registry len=${#TCR_REGISTRY} md5=$(printf '%s' "${TCR_REGISTRY}" | md5sum | cut -c1-12)"
+          echo ">>> [diag runner] username len=${#TCR_USERNAME} md5=$(printf '%s' "${TCR_USERNAME}" | md5sum | cut -c1-12)"
+          echo ">>> [diag runner] password len=${#TCR_PASSWORD} md5=$(printf '%s' "${TCR_PASSWORD}" | md5sum | cut -c1-12)"
 
           mkdir -p ~/.ssh
           printf '%s\n' "${SSH_PRIVATE_KEY}" > ~/.ssh/key
@@ -186,13 +191,9 @@ jobs:
             refs+=("${TARGET}:${tag}")
           done
 
-          WORK_DIR="$(mktemp -d)"
-          export DOCKER_CONFIG="${WORK_DIR}/docker-config"
-          mkdir -p "${DOCKER_CONFIG}"
-
           cleanup() {
             docker image rm -f "${refs[@]}" "${LOCAL_TAG}" >/dev/null 2>&1 || true
-            rm -rf "${WORK_DIR}" "${SOURCE_DIR}"
+            rm -rf "${SOURCE_DIR}"
           }
           trap cleanup EXIT
 
@@ -200,8 +201,15 @@ jobs:
             docker tag "${LOCAL_TAG}" "${ref}"
           done
 
+          echo ">>> [diag remote] registry len=${#REGISTRY} md5=$(printf '%s' "${REGISTRY}" | md5sum | cut -c1-12)"
+          echo ">>> [diag remote] username len=${#USERNAME} md5=$(printf '%s' "${USERNAME}" | md5sum | cut -c1-12)"
+          echo ">>> [diag remote] password len=${#TCR_PASSWORD} md5=$(printf '%s' "${TCR_PASSWORD}" | md5sum | cut -c1-12)"
+
           echo ">>> Logging in to ${REGISTRY}..."
-          printf '%s\n' "${TCR_PASSWORD}" | docker login "${REGISTRY}" --username "${USERNAME}" --password-stdin >/dev/null
+          if ! printf '%s\n' "${TCR_PASSWORD}" | docker login "${REGISTRY}" --username "${USERNAME}" --password-stdin; then
+            echo "::error::docker login failed. Compare [diag runner] and [diag remote] md5/len above with the known-good values."
+            exit 1
+          fi
 
           for ref in "${refs[@]}"; do
             echo ">>> Pushing ${ref}..."
