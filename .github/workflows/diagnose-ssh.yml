@@ -1,0 +1,47 @@
+name: Diagnose SSH
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Diagnose server access
+        env:
+          SERVER_IP: ${{ secrets.SERVER_IP }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -uo pipefail
+          echo "ip_len=${#SERVER_IP} user_len=${#SERVER_USER} key_len=${#SSH_PRIVATE_KEY}"
+          if [ "${SERVER_IP}" = "111.231.83.46" ]; then echo "SERVER_IP == 111.231.83.46"; else echo "SERVER_IP != 111.231.83.46"; fi
+          for c in root ubuntu lighthouse admin debian centos; do
+            if [ "${SERVER_USER}" = "${c}" ]; then echo "SERVER_USER == ${c}"; fi
+          done
+          mkdir -p ~/.ssh
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > ~/.ssh/key
+          chmod 600 ~/.ssh/key
+          if ssh-keygen -y -f ~/.ssh/key > ~/.ssh/key.pub 2>/tmp/keyerr; then
+            echo "Private key parses OK; public fingerprint:"
+            ssh-keygen -lf ~/.ssh/key.pub
+          else
+            echo "Private key failed to parse:"
+            cat /tmp/keyerr
+          fi
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > /tmp/scanned 2>/tmp/scanerr || true
+          echo "keyscan lines: $(wc -l < /tmp/scanned)"; cat /tmp/scanerr | head -3
+          cat /tmp/scanned >> ~/.ssh/known_hosts
+          for u in "${SERVER_USER}" root ubuntu lighthouse admin; do
+            echo "----- try user: ${u} -----"
+            if timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -i ~/.ssh/key "${u}@${SERVER_IP}" 'echo CONNECT_OK; id; docker --version 2>&1 | head -1' 2>/tmp/ssherr; then
+              echo "SSH SUCCESS for ${u}"
+            else
+              echo "SSH FAILED for ${u}:"
+              tail -3 /tmp/ssherr
+            fi
+          done
