@@ -17,11 +17,16 @@ concurrency:
   group: docker-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  IMAGE_NAME: cross-border-chat-translator
+
 jobs:
   docker:
-    name: Build Docker image
+    name: Build Docker image (GHCR)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -49,6 +54,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -59,3 +65,98 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  tcr:
+    name: Mirror image to Tencent Cloud TCR
+    needs: docker
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Verify Tencent Cloud TCR secrets
+        env:
+          TCR_REGISTRY: ${{ secrets.TCR_REGISTRY }}
+          TCR_NAMESPACE: ${{ secrets.TCR_NAMESPACE }}
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+        run: |
+          missing=0
+          for name in TCR_REGISTRY TCR_NAMESPACE TCR_USERNAME TCR_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret: ${name}. Configure it under Settings -> Secrets and variables -> Actions."
+              missing=1
+            fi
+          done
+          exit "${missing}"
+
+      - name: Install skopeo
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+          skopeo --version
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Tencent Cloud Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ secrets.TCR_REGISTRY }}
+          username: ${{ secrets.TCR_USERNAME }}
+          password: ${{ secrets.TCR_PASSWORD }}
+
+      - name: Copy image from GHCR to Tencent Cloud TCR
+        env:
+          DIGEST: ${{ needs.docker.outputs.digest }}
+          TCR_REGISTRY: ${{ secrets.TCR_REGISTRY }}
+          TCR_NAMESPACE: ${{ secrets.TCR_NAMESPACE }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${DIGEST}" ]; then
+            echo "::error::GHCR digest output is empty; cannot mirror image to TCR."
+            exit 1
+          fi
+
+          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          if [ ! -f "${authfile}" ]; then
+            echo "::error::Docker auth file not found: ${authfile}"
+            exit 1
+          fi
+
+          source="docker://ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
+          target="${TCR_REGISTRY}/${TCR_NAMESPACE}/${IMAGE_NAME}"
+
+          tags=("sha-${COMMIT_SHA:0:7}")
+          if [ "${REF_NAME}" = "${DEFAULT_BRANCH}" ]; then
+            tags+=("${REF_NAME}" "latest")
+          fi
+
+          for tag in "${tags[@]}"; do
+            echo "Mirroring ${source} -> ${target}:${tag}"
+            skopeo copy \
+              --retry-times 3 \
+              --override-os linux \
+              --override-arch amd64 \
+              --format v2s2 \
+              --src-authfile "${authfile}" \
+              --dest-authfile "${authfile}" \
+              "${source}" "docker://${target}:${tag}"
+          done
+
+          {
+            echo "### Tencent Cloud TCR"
+            echo ""
+            echo "Mirrored \`${source}\` to:"
+            echo ""
+            for tag in "${tags[@]}"; do
+              echo "- \`${target}:${tag}\`"
+            done
+          } >> "${GITHUB_STEP_SUMMARY}"

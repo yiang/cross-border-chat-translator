@@ -176,22 +176,36 @@ docker run -d \
 ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ docker compose build
 ```
 
-**4. GitHub Actions 自动构建并推送 GHCR**
+**4. GitHub Actions 自动构建并推送 GHCR 与腾讯云 TCR**
 
-推送到 `main`、提交 Pull Request 或手动运行 `Docker Build and Push` 工作流时，GitHub Actions 会自动构建镜像；非 Pull Request 构建会推送到：
+推送到 `main`、提交 Pull Request 或手动运行 `Docker Build and Push` 工作流时，GitHub Actions 会自动构建镜像；非 Pull Request 构建会推送到 GitHub Container Registry（GHCR），并同步一份到腾讯云容器镜像服务（TCR）：
 
 ```text
 ghcr.io/yiang/cross-border-chat-translator:latest
 ghcr.io/yiang/cross-border-chat-translator:sha-<commit>
+<TCR_REGISTRY>/<TCR_NAMESPACE>/cross-border-chat-translator:latest
+<TCR_REGISTRY>/<TCR_NAMESPACE>/cross-border-chat-translator:sha-<commit>
 ```
+
+腾讯云 TCR 推送依赖以下 GitHub Actions Secrets（Settings → Secrets and variables → Actions）：
+
+| Secret | 说明 |
+| --- | --- |
+| `TCR_REGISTRY` | TCR 访问域名，个人版为 `ccr.ccs.tencentyun.com`，企业版为 `<实例名>.tencentcloudcr.com` |
+| `TCR_NAMESPACE` | TCR 命名空间 |
+| `TCR_USERNAME` | TCR 登录用户名 |
+| `TCR_PASSWORD` | TCR 登录密码（个人版为仓库访问凭证） |
+
+同步到 TCR 的镜像为单平台（`linux/amd64`）Docker Schema 2 镜像，不含 OCI attestation，兼容 TCR 个人版仓库。
 
 服务器可直接拉取：
 
 ```bash
 docker pull ghcr.io/yiang/cross-border-chat-translator:latest
+docker pull <TCR_REGISTRY>/<TCR_NAMESPACE>/cross-border-chat-translator:latest
 ```
 
-> 如果希望公开匿名拉取，请在 GitHub 仓库的 Packages 页面将对应 GHCR 镜像改为 Public。
+> 如果希望公开匿名拉取，请在 GitHub 仓库的 Packages 页面将对应 GHCR 镜像改为 Public；腾讯云 TCR 请在控制台将命名空间/仓库设为公开或配置访问凭证。
 
 > **代理说明**：容器里的 `127.0.0.1` 指容器自身，代理若运行在宿主机请使用 `host.docker.internal`（Compose 已配置）或宿主机局域网 IP；宿主机代理需允许容器访问（例如开启 Allow LAN、监听 `0.0.0.0` 并放行防火墙）。`PROXY_SERVER` 只作用于 Chromium 社交页面；模型 API 请求由 Node `fetch` 发出，不会自动跟随该参数。
 >
@@ -259,7 +273,7 @@ cross-border-chat-translator/
 ├── CHANGELOG.md                   # 脱敏版核心版本迭代记录（v0.2 → v0.8.9）
 ├── package.json                   # Electron 项目清单
 ├── .github/
-│   └── workflows/docker.yml       # GitHub Actions：自动构建并推送 GHCR
+│   └── workflows/docker.yml       # GitHub Actions：自动构建并推送 GHCR 与腾讯云 TCR
 ├── .dockerignore                  # Docker 构建上下文排除清单
 ├── .gitignore                     # Git 忽略规则
 └── LICENSE                        # MIT 开源许可证
