@@ -198,7 +198,7 @@ ghcr.io/yiang/cross-border-chat-translator:sha-<commit>
 
 同步到 TCR 的镜像为单平台（`linux/amd64`）Docker Schema 2 镜像，不含 OCI attestation，兼容 TCR 个人版仓库。
 
-推送链路：GitHub Actions 先在 runner 上从 GHCR 拉取刚构建的 `linux/amd64` 镜像，压缩后通过 SSH 流式传到腾讯云服务器（`docker save | gzip | ssh ... | docker load`），再由服务器上的 Docker 登录 TCR 并推送 `sha-<commit>`、`main`、`latest` 三个标签。这样可以避免 GitHub runner 直连 TCR 过慢、以及国内服务器直连 `ghcr.io` 不稳定的问题。
+推送链路：GitHub Actions 先在 runner 上从 GHCR 拉取刚构建的 `linux/amd64` 镜像，压缩后分块通过 SSH 并行传到腾讯云服务器（`docker save | gzip` → 分块 `ssh cat` → `docker load`），再由服务器上的 Docker 登录 TCR 并推送 `sha-<commit>`、`main`、`latest` 三个标签。这样可以避免 GitHub runner 直连 TCR 过慢、以及国内服务器直连 `ghcr.io` 不稳定的问题。
 
 中转服务器还需要以下 Secrets：
 

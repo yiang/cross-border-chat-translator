@@ -150,21 +150,50 @@ jobs:
           docker tag "${GHCR_IMAGE}" "${local_tag}"
 
           # The Tencent Cloud server is inside mainland China and cannot reliably
-          # reach ghcr.io directly, so stream the image over SSH instead.
-          transferred=0
-          for attempt in 1 2 3; do
-            echo ">>> Streaming ${local_tag} to Tencent Cloud server over SSH (attempt ${attempt})..."
-            if docker save "${local_tag}" | gzip -1 | ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" 'gunzip | docker load'; then
-              transferred=1
-              break
-            fi
-            echo "::warning::Image transfer attempt ${attempt} failed; retrying..."
-            sleep 10
+          # reach ghcr.io directly, so transfer the image over SSH in chunks.
+          echo ">>> Saving image locally..."
+          work_dir=$(mktemp -d)
+          docker save "${local_tag}" | gzip -1 > "${work_dir}/image.tar.gz"
+          total_size=$(stat -c%s "${work_dir}/image.tar.gz")
+          echo ">>> Compressed image size: $((total_size / 1024 / 1024)) MB"
+
+          split -b 48M -d "${work_dir}/image.tar.gz" "${work_dir}/part_"
+          remote_dir="/tmp/tcr-relay-${COMMIT_SHA:0:7}"
+          ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" "mkdir -p '${remote_dir}'"
+
+          echo ">>> Transferring image chunks to Tencent Cloud server over SSH (parallel)..."
+          pids=()
+          for part_file in "${work_dir}"/part_*; do
+            chunk_name=$(basename "${part_file}")
+            (
+              for attempt in 1 2 3; do
+                if ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" \
+                     "cat > '${remote_dir}/${chunk_name}.tmp' && mv '${remote_dir}/${chunk_name}.tmp' '${remote_dir}/${chunk_name}'" \
+                     < "${part_file}"; then
+                  echo ">>> ${chunk_name} uploaded ($(( $(stat -c%s "${part_file}") / 1024 / 1024 )) MB)"
+                  exit 0
+                fi
+                echo "::warning::Chunk ${chunk_name} attempt ${attempt} failed; retrying..."
+                sleep 5
+              done
+              echo "::error::Chunk ${chunk_name} failed after 3 attempts."
+              exit 1
+            ) &
+            pids+=("$!")
           done
-          if [ "${transferred}" != "1" ]; then
-            echo "::error::Failed to transfer the image to ${SERVER_IP} over SSH."
+
+          chunk_fail=0
+          for pid in "${pids[@]}"; do
+            wait "${pid}" || chunk_fail=1
+          done
+          if [ "${chunk_fail}" != "0" ]; then
+            echo "::error::Failed to transfer all image chunks to ${SERVER_IP}."
             exit 1
           fi
+
+          echo ">>> Loading image into Docker on Tencent Cloud server..."
+          ssh "${ssh_opts[@]}" "${SERVER_USER}@${SERVER_IP}" \
+            "cat '${remote_dir}'/part_* | gunzip | docker load && rm -rf '${remote_dir}'"
 
           echo ">>> Tagging and pushing to TCR on Tencent Cloud server..."
           cat > /tmp/tcr-push.sh <<'REMOTE_SCRIPT'
