@@ -19,22 +19,23 @@ jobs:
         run: |
           set -uo pipefail
           echo "ip_len=${#SERVER_IP} user_len=${#SERVER_USER} key_len=${#SSH_PRIVATE_KEY}"
-          if [ "${SERVER_IP}" = "111.231.83.46" ]; then echo "SERVER_IP == 111.231.83.46"; else echo "SERVER_IP != 111.231.83.46"; fi
-          for c in root ubuntu lighthouse admin debian centos; do
-            if [ "${SERVER_USER}" = "${c}" ]; then echo "SERVER_USER == ${c}"; fi
-          done
+          echo "ip_repr=$(printf '%s' "$SERVER_IP" | sed 's/[^[:print:]]/?/g')"
+          echo "user_repr=$(printf '%s' "$SERVER_USER" | sed 's/[^[:print:]]/?/g')"
+          if printf '%s' "$SSH_PRIVATE_KEY" | grep -q '\\n'; then echo "KEY CONTAINS LITERAL BACKSLASH-N (escaped newlines!)"; else echo "key has no literal backslash-n"; fi
+          echo "key_first_line=$(printf '%s\n' "$SSH_PRIVATE_KEY" | head -1 | cut -c1-40)"
+          echo "key_line_count=$(printf '%s\n' "$SSH_PRIVATE_KEY" | wc -l)"
           mkdir -p ~/.ssh
-          printf '%s\n' "${SSH_PRIVATE_KEY}" > ~/.ssh/key
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/key
           chmod 600 ~/.ssh/key
-          if ssh-keygen -y -f ~/.ssh/key > ~/.ssh/key.pub 2>/tmp/keyerr; then
+          if timeout 8 ssh-keygen -y -f ~/.ssh/key > ~/.ssh/key.pub 2>/tmp/keyerr; then
             echo "Private key parses OK; public fingerprint:"
             ssh-keygen -lf ~/.ssh/key.pub
           else
-            echo "Private key failed to parse:"
+            echo "Private key failed to parse (or is passphrase-protected):"
             cat /tmp/keyerr
           fi
           ssh-keyscan -T 10 -H "${SERVER_IP}" > /tmp/scanned 2>/tmp/scanerr || true
-          echo "keyscan lines: $(wc -l < /tmp/scanned)"; cat /tmp/scanerr | head -3
+          echo "keyscan lines: $(wc -l < /tmp/scanned)"; head -3 /tmp/scanerr
           cat /tmp/scanned >> ~/.ssh/known_hosts
           for u in "${SERVER_USER}" root ubuntu lighthouse admin; do
             echo "----- try user: ${u} -----"
@@ -42,6 +43,8 @@ jobs:
               echo "SSH SUCCESS for ${u}"
             else
               echo "SSH FAILED for ${u}:"
-              tail -3 /tmp/ssherr
+              tail -4 /tmp/ssherr
             fi
           done
+          echo "----- verbose attempt for configured SERVER_USER (sanitized) -----"
+          timeout 30 ssh -vvv -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -i ~/.ssh/key "${SERVER_USER}@${SERVER_IP}" 'echo CONNECT_OK' 2>&1 | grep -E 'Remote protocol|remote software|Authentications that can continue|Offering public key|Server accepts key|sign_and_send_pubkey|Permission denied|Authenticated|Load key|invalid format|Connection|banner' | head -40
