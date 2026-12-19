@@ -73,6 +73,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Verify required secrets
         env:
           TCR_REGISTRY: ${{ secrets.TCR_REGISTRY }}
